@@ -518,6 +518,26 @@
     background:rgba(70,60,90,.72); color:#fff; border:2px solid rgba(255,255,255,.9); border-radius:999px;
     padding:2px 8px; font-size:12px; font-weight:900; letter-spacing:1px; }
 
+  /* v11：角色/皮肤横向滑动。卡片固定宽度不挤压，后续加再多也能滑到后面。 */
+  .lookRight,.lookSection { min-width:0; }
+  .lookCards { overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch; touch-action:none; cursor:grab;
+    scroll-snap-type:x proximity; scroll-padding:4px; padding:3px 3px 10px;
+    scrollbar-width:thin; scrollbar-color:rgba(244,63,116,.65) rgba(255,255,255,.35); }
+  .lookCards::-webkit-scrollbar { height:6px; }
+  .lookCards::-webkit-scrollbar-track { background:rgba(255,255,255,.35); border-radius:999px; }
+  .lookCards::-webkit-scrollbar-thumb { background:rgba(244,63,116,.65); border-radius:999px; }
+  .lookCards.dragging { cursor:grabbing; scroll-snap-type:none; }
+  .lookCards.dragging .lookCard:active { transform:none; }
+  .lookCards.can-right { -webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 34px),transparent 100%);
+    mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 34px),transparent 100%); }
+  .lookCards.can-left { -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 34px,#000 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 34px,#000 100%); }
+  .lookCards.can-left.can-right { -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 34px,#000 calc(100% - 34px),transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 34px,#000 calc(100% - 34px),transparent 100%); }
+  .lookCard { flex:0 0 auto; max-width:none; scroll-snap-align:start; }
+  .lookCard img { -webkit-user-drag:none; user-select:none; -webkit-user-select:none; }
+
   /* ---------- compact（舞台高<=560） ---------- */
   body.compact .pill { font-size:17px; padding:4px 15px 4px 7px; }
   body.compact .pill img,.pill svg { width:24px; height:24px; }
@@ -698,7 +718,7 @@
   <button class="itemBtn" id="btnDash" data-name="冲刺" aria-label="冲刺"><svg class="iconSvg" viewBox="0 0 64 64" aria-hidden="true"><g stroke="#1565ff" stroke-width="5" stroke-linecap="round"><path d="M3 18h19"/><path d="M1 32h23"/><path d="M5 46h17"/></g><path d="M43 3L25 37h11l-4 24 20-36H40z" fill="#29b6f6" stroke="#1565ff" stroke-width="2.5" stroke-linejoin="round"/><path d="M43 10L33 32h6" fill="none" stroke="#b3e5fc" stroke-width="3.5" stroke-linecap="round"/></svg><span class="cnt">0</span></button>
 </div>
 
-<div class="overlay" id="home"><div style="position:absolute;left:10px;bottom:6px;font-size:12px;font-weight:700;color:rgba(255,255,255,.85);text-shadow:0 1px 3px rgba(0,0,0,.5);z-index:3;pointer-events:none">v10</div>
+<div class="overlay" id="home"><div style="position:absolute;left:10px;bottom:6px;font-size:12px;font-weight:700;color:rgba(255,255,255,.85);text-shadow:0 1px 3px rgba(0,0,0,.5);z-index:3;pointer-events:none">v11</div>
   <div class="panel">
     <div class="homeTop">
       <div class="homeTopLeft">
@@ -2134,14 +2154,96 @@ function lookCard(item,selected,onPick,locked){
   b.setAttribute('aria-pressed',selected?'true':'false');
   var priceHtml=locked?'<span class="priceTag">'+ICON_SVG.coin+'<span>'+item.price+'</span></span><span class="lockTag">未拥有</span>':'';
   b.innerHTML='<span class="ck">✓</span>'+priceHtml+'<img alt="'+item.name+'"><span class="grass"></span><span class="cn">'+item.name+'</span>';
-  b.querySelector('img').src=ASSETS[item.frame];
+  var _im=b.querySelector('img');_im.draggable=false;_im.src=ASSETS[item.frame];
   b.onclick=onPick;
   return b;
+}
+function updateLookScrollHints(el){
+  if(!el)return;
+  var max=Math.max(0,el.scrollWidth-el.clientWidth);
+  el.classList.toggle('can-left',el.scrollLeft>4);
+  el.classList.toggle('can-right',el.scrollLeft<max-4);
+}
+function ensureLookSelectedVisible(el,smooth){
+  if(!el)return;
+  var card=el.querySelector('.lookCard.sel');
+  if(!card||!el.clientWidth)return;
+  var er=el.getBoundingClientRect(),cr=card.getBoundingClientRect();
+  var rotated=document.body.classList.contains('rotated');
+  var delta=rotated?(cr.top-er.top):(cr.left-er.left);
+  var viewLen=rotated?er.height:er.width, cardLen=rotated?cr.height:cr.width;
+  if(delta>=2&&delta+cardLen<=viewLen-2){updateLookScrollHints(el);return;}
+  var max=Math.max(0,el.scrollWidth-el.clientWidth);
+  var target=Math.max(0,Math.min(max,el.scrollLeft+delta-(viewLen-cardLen)/2));
+  if(smooth&&el.scrollTo){try{el.scrollTo({left:target,behavior:'smooth'});}catch(e){el.scrollLeft=target;}}
+  else el.scrollLeft=target;
+  updateLookScrollHints(el);
+}
+function bindLookScroller(el){
+  if(!el||el._lookScrollBound)return;
+  el._lookScrollBound=true;
+  var drag=null;
+  function localDelta(e){
+    /* 舞台旋转90°时，画面横向对应视口纵向；未旋转时对应视口横向。 */
+    return document.body.classList.contains('rotated')?(e.clientY-drag.y):(e.clientX-drag.x);
+  }
+  el.addEventListener('pointerdown',function(e){
+    if(e.isPrimary===false||(e.button!==undefined&&e.button!==0))return;
+    if(el._lookInertia)cancelAnimationFrame(el._lookInertia);
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,moved:false,lastD:0,lastT:performance.now(),vel:0};
+  });
+  el.addEventListener('pointermove',function(e){
+    if(!drag||e.pointerId!==drag.id)return;
+    var d=localDelta(e);
+    if(!drag.moved&&Math.abs(d)<=8)return; /* 8px内仍算点击，不误判滑动 */
+    if(!drag.moved){
+      drag.moved=true;el.classList.add('dragging');
+      if(el.setPointerCapture){try{el.setPointerCapture(e.pointerId);}catch(err){}}
+    }
+    var now=performance.now(),dt=Math.max(1,now-drag.lastT);
+    drag.vel=drag.vel*0.35+(-(d-drag.lastD)/dt)*0.65;drag.lastD=d;drag.lastT=now;
+    el.scrollLeft=drag.left-d;
+    updateLookScrollHints(el);
+    e.preventDefault();
+  },{passive:false});
+  function endDrag(e){
+    if(!drag||e.pointerId!==drag.id)return;
+    var vel=drag.moved?drag.vel:0;
+    if(drag.moved)el._suppressLookClickUntil=Date.now()+400;
+    drag=null;el.classList.remove('dragging');updateLookScrollHints(el);
+    if(Math.abs(vel)>0.08&&window.requestAnimationFrame){ /* 松手惯性，快速滑到后面的皮肤 */
+      var last=performance.now();
+      var step=function(now){
+        var dt=Math.min(32,now-last);last=now;
+        el.scrollLeft+=vel*dt;vel*=Math.exp(-dt/190);updateLookScrollHints(el);
+        var max=Math.max(0,el.scrollWidth-el.clientWidth);
+        if(Math.abs(vel)>0.02&&el.scrollLeft>0&&el.scrollLeft<max)el._lookInertia=requestAnimationFrame(step);
+      };
+      el._lookInertia=requestAnimationFrame(step);
+    }
+  }
+  el.addEventListener('pointerup',endDrag);
+  el.addEventListener('pointercancel',endDrag);
+  el.addEventListener('click',function(e){
+    if(el._suppressLookClickUntil&&Date.now()<el._suppressLookClickUntil){
+      e.preventDefault();e.stopPropagation();el._suppressLookClickUntil=0;
+    }
+  },true);
+  el.addEventListener('wheel',function(e){
+    var d=Math.abs(e.deltaY)>Math.abs(e.deltaX)?e.deltaY:e.deltaX;
+    if(!d||el.scrollWidth<=el.clientWidth)return;
+    if(el._lookInertia)cancelAnimationFrame(el._lookInertia);
+    el.scrollLeft+=d;updateLookScrollHints(el);e.preventDefault();
+  },{passive:false});
+  el.addEventListener('scroll',function(){updateLookScrollHints(el);},{passive:true});
 }
 function renderLook(){
   $('lookCoins').textContent=wallet;
   $('lookName').textContent=curChar().name;var _lu=document.querySelector('.lookUsing');if(_lu)_lu.textContent='✓ 使用中 · '+curSkin().name;
-  var cc=$('lookCharCards');cc.innerHTML='';
+  var cc=$('lookCharCards'),sc0=$('lookSkinCards');
+  var keepCharScroll=cc.scrollLeft||0,keepSkinScroll=sc0.scrollLeft||0;
+  bindLookScroller(cc);bindLookScroller(sc0);
+  cc.innerHTML='';
   CHARACTERS.forEach(function(c){
     cc.appendChild(lookCard(c,c.id===selCharId,function(){
       selCharId=c.id;
@@ -2149,13 +2251,17 @@ function renderLook(){
       renderLook();
     }));
   });
-  var sc=$('lookSkinCards');sc.innerHTML='';
+  var sc=sc0;sc.innerHTML='';
   curChar().skins.forEach(function(sk){
     sc.appendChild(lookCard(sk,sk.id===selSkinId,function(){
       if(skinOwned(sk)){selSkinId=sk.id;store.set('skin',selSkinId);renderLook();toast('已装备皮肤：'+sk.name);return;}
       openBuyConfirm(sk);
     },!skinOwned(sk)));
   });
+  cc.scrollLeft=keepCharScroll;sc.scrollLeft=keepSkinScroll;
+  updateLookScrollHints(cc);updateLookScrollHints(sc);
+  var showSelected=function(){ensureLookSelectedVisible(cc,true);ensureLookSelectedVisible(sc,true);};
+  if(window.requestAnimationFrame)requestAnimationFrame(showSelected);else showSelected();
 }
 var pendingBuySkin=null;
 function openBuyConfirm(sk){
